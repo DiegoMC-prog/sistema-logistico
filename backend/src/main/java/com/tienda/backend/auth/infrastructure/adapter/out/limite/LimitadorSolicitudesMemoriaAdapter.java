@@ -24,22 +24,46 @@ public class LimitadorSolicitudesMemoriaAdapter implements LimitadorSolicitudesP
 
     private final Map<String, Deque<Instant>> solicitudes = new ConcurrentHashMap<>();
 
+    /** La ventana más larga que se ha usado: la limpieza no puede descartar claves que otra ventana aún cuenta. */
+    private volatile Duration ventanaMaxima = VENTANA;
+
     @Override
     public boolean permitir(String clave) {
-        return permitir(clave, Instant.now());
+        return permitir(clave, MAXIMO, VENTANA, Instant.now());
+    }
+
+    @Override
+    public boolean permitir(String clave, int maximo, Duration ventana) {
+        return permitir(clave, maximo, ventana, Instant.now());
+    }
+
+    @Override
+    public boolean superado(String clave, int maximo, Duration ventana) {
+        Deque<Instant> cola = solicitudes.get(clave);
+        if (cola == null) {
+            return false;
+        }
+        synchronized (cola) {
+            descartarVencidas(cola, Instant.now().minus(ventana));
+            return cola.size() >= maximo;
+        }
     }
 
     boolean permitir(String clave, Instant ahora) {
+        return permitir(clave, MAXIMO, VENTANA, ahora);
+    }
+
+    boolean permitir(String clave, int maximo, Duration ventana, Instant ahora) {
+        if (ventana.compareTo(ventanaMaxima) > 0) {
+            ventanaMaxima = ventana;
+        }
         if (solicitudes.size() > LIMPIEZA_A_PARTIR_DE) {
             limpiar(ahora);
         }
         Deque<Instant> cola = solicitudes.computeIfAbsent(clave, k -> new ArrayDeque<>());
         synchronized (cola) {
-            Instant limite = ahora.minus(VENTANA);
-            while (!cola.isEmpty() && cola.peekFirst().isBefore(limite)) {
-                cola.pollFirst();
-            }
-            if (cola.size() >= MAXIMO) {
+            descartarVencidas(cola, ahora.minus(ventana));
+            if (cola.size() >= maximo) {
                 return false;
             }
             cola.addLast(ahora);
@@ -47,8 +71,14 @@ public class LimitadorSolicitudesMemoriaAdapter implements LimitadorSolicitudesP
         }
     }
 
+    private static void descartarVencidas(Deque<Instant> cola, Instant limite) {
+        while (!cola.isEmpty() && cola.peekFirst().isBefore(limite)) {
+            cola.pollFirst();
+        }
+    }
+
     private void limpiar(Instant ahora) {
-        Instant limite = ahora.minus(VENTANA);
+        Instant limite = ahora.minus(ventanaMaxima);
         solicitudes.entrySet().removeIf(e -> {
             synchronized (e.getValue()) {
                 return e.getValue().isEmpty() || e.getValue().peekLast().isBefore(limite);

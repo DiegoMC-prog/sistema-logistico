@@ -12,6 +12,7 @@ import com.tienda.backend.auth.application.port.in.ObtenerPerfilUseCase;
 import com.tienda.backend.auth.application.port.in.RefrescarSesionUseCase;
 import com.tienda.backend.auth.application.port.in.RevocarAccesoUseCase;
 import com.tienda.backend.auth.application.port.in.VerificarCredencialesUseCase;
+import com.tienda.backend.auth.application.port.out.LimitadorSolicitudesPort;
 import com.tienda.backend.auth.application.port.out.NotificadorCambioPasswordPort;
 import com.tienda.backend.auth.application.port.out.PasswordVerifierPort;
 import com.tienda.backend.auth.application.port.out.RevocacionTokensPort;
@@ -23,10 +24,14 @@ import com.tienda.backend.auth.domain.exception.CredencialesInvalidasException;
 import com.tienda.backend.auth.domain.exception.RefreshTokenInvalidoException;
 import com.tienda.backend.auth.domain.model.PoliticaPassword;
 import com.tienda.backend.auth.domain.model.Sesion;
+import com.tienda.backend.shared.domain.exception.AutenticacionException;
+import com.tienda.backend.shared.domain.exception.DemasiadasSolicitudesException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -42,6 +47,9 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     private final PasswordVerifierPort passwordVerifierPort;
     private final NotificadorCambioPasswordPort notificadorCambioPasswordPort;
     private final VerificarCredencialesUseCase verificarCredenciales;
+    private final LimitadorSolicitudesPort limitadorSolicitudesPort;
+    private final int fallosPorIp;
+    private final Duration ventanaFallosPorIp;
 
     public AuthService(UsuarioAutenticacionPort usuarioAutenticacionPort,
                        SesionRepositoryPort sesionRepositoryPort,
@@ -49,7 +57,10 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
                        RevocacionTokensPort revocacionTokensPort,
                        PasswordVerifierPort passwordVerifierPort,
                        NotificadorCambioPasswordPort notificadorCambioPasswordPort,
-                       VerificarCredencialesUseCase verificarCredenciales) {
+                       VerificarCredencialesUseCase verificarCredenciales,
+                       LimitadorSolicitudesPort limitadorSolicitudesPort,
+                       @Value("${app.auth.login.fallos-por-ip:20}") int fallosPorIp,
+                       @Value("${app.auth.login.ventana-minutos:15}") int ventanaMinutos) {
         this.usuarioAutenticacionPort = usuarioAutenticacionPort;
         this.sesionRepositoryPort = sesionRepositoryPort;
         this.tokenPort = tokenPort;
@@ -57,13 +68,32 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
         this.passwordVerifierPort = passwordVerifierPort;
         this.notificadorCambioPasswordPort = notificadorCambioPasswordPort;
         this.verificarCredenciales = verificarCredenciales;
+        this.limitadorSolicitudesPort = limitadorSolicitudesPort;
+        this.fallosPorIp = fallosPorIp;
+        this.ventanaFallosPorIp = Duration.ofMinutes(Math.max(ventanaMinutos, 1));
     }
 
-    /** Acepta usuario o correo (RF-01) y bloquea la cuenta tras varios intentos fallidos (R06). */
+    /**
+     * Acepta usuario o correo (RF-01) y bloquea la cuenta tras varios intentos fallidos (R06). Además limita los
+     * intentos fallidos por IP: el bloqueo por cuenta no frena a quien prueba una contraseña común contra muchas cuentas.
+     */
     @Override
     @Transactional
     public ParTokens login(LoginComando comando) {
-        Long usuarioId = verificarCredenciales.verificar(comando.username(), comando.password());
+        String claveIp = "login-ip:" + (comando.ip() == null ? "desconocida" : comando.ip());
+        if (fallosPorIp > 0 && limitadorSolicitudesPort.superado(claveIp, fallosPorIp, ventanaFallosPorIp)) {
+            throw new DemasiadasSolicitudesException(
+                    "Demasiados intentos fallidos desde esta conexión. Intente de nuevo en unos minutos.");
+        }
+        Long usuarioId;
+        try {
+            usuarioId = verificarCredenciales.verificar(comando.username(), comando.password());
+        } catch (AutenticacionException | DemasiadasSolicitudesException e) {
+            if (fallosPorIp > 0) {
+                limitadorSolicitudesPort.permitir(claveIp, fallosPorIp, ventanaFallosPorIp);
+            }
+            throw e;
+        }
 
         DatosAcceso datos = usuarioAutenticacionPort.cargarDatosAcceso(usuarioId)
                 .orElseThrow(CredencialesInvalidasException::new);

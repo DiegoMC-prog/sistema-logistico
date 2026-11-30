@@ -39,7 +39,8 @@ class AuthServiceCambioPasswordTest {
         aviso = mock(NotificadorCambioPasswordPort.class);
         servicio = new AuthService(usuarios, mock(SesionRepositoryPort.class), mock(TokenPort.class),
                 mock(RevocacionTokensPort.class), passwords, aviso,
-                mock(com.tienda.backend.auth.application.port.in.VerificarCredencialesUseCase.class));
+                mock(com.tienda.backend.auth.application.port.in.VerificarCredencialesUseCase.class),
+                mock(com.tienda.backend.auth.application.port.out.LimitadorSolicitudesPort.class), 20, 15);
 
         when(usuarios.buscarCredencialesPorId(USUARIO)).thenReturn(Optional.of(new CredencialesUsuario(USUARIO, "hashActual", true)));
         when(usuarios.buscarContactoPorId(USUARIO)).thenReturn(Optional.of(CONTACTO));

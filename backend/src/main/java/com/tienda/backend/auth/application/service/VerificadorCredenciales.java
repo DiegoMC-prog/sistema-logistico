@@ -3,6 +3,7 @@ package com.tienda.backend.auth.application.service;
 import com.tienda.backend.auth.application.model.CredencialesUsuario;
 import com.tienda.backend.auth.application.port.in.VerificarCredencialesUseCase;
 import com.tienda.backend.auth.application.port.out.BloqueoCuentaPort;
+import com.tienda.backend.auth.application.port.out.LimitadorSolicitudesPort;
 import com.tienda.backend.auth.application.port.out.PasswordVerifierPort;
 import com.tienda.backend.auth.application.port.out.UsuarioAutenticacionPort;
 import com.tienda.backend.auth.domain.exception.CredencialesInvalidasException;
@@ -27,6 +28,7 @@ public class VerificadorCredenciales implements VerificarCredencialesUseCase {
     private final UsuarioAutenticacionPort usuarioAutenticacionPort;
     private final PasswordVerifierPort passwordVerifierPort;
     private final BloqueoCuentaPort bloqueoCuentaPort;
+    private final LimitadorSolicitudesPort limitadorSolicitudesPort;
     private final int intentosMaximos;
     private final int minutosBloqueo;
 
@@ -36,11 +38,13 @@ public class VerificadorCredenciales implements VerificarCredencialesUseCase {
     public VerificadorCredenciales(UsuarioAutenticacionPort usuarioAutenticacionPort,
                                    PasswordVerifierPort passwordVerifierPort,
                                    BloqueoCuentaPort bloqueoCuentaPort,
+                                   LimitadorSolicitudesPort limitadorSolicitudesPort,
                                    @Value("${app.auth.bloqueo.intentos:5}") int intentosMaximos,
                                    @Value("${app.auth.bloqueo.minutos:15}") int minutosBloqueo) {
         this.usuarioAutenticacionPort = usuarioAutenticacionPort;
         this.passwordVerifierPort = passwordVerifierPort;
         this.bloqueoCuentaPort = bloqueoCuentaPort;
+        this.limitadorSolicitudesPort = limitadorSolicitudesPort;
         this.intentosMaximos = intentosMaximos;
         this.minutosBloqueo = Math.max(minutosBloqueo, 1);
         this.hashFicticio = passwordVerifierPort.encode(UUID.randomUUID().toString());
@@ -60,12 +64,22 @@ public class VerificadorCredenciales implements VerificarCredencialesUseCase {
                 // Ni siquiera se compara la contraseña: durante el bloqueo no se puede seguir probando
                 throw new CuentaBloqueadaException(minutosRestantes(ahora, hasta.get()));
             }
+        } else if (inexistenteBloqueada(id)) {
+            // Una cuenta inexistente "se bloquea" igual que una real: si no, el mensaje de bloqueo revelaría qué
+            // usuarios existen
+            throw new CuentaBloqueadaException(minutosBloqueo);
         }
 
         String hash = credenciales.map(CredencialesUsuario::passwordHash).orElse(hashFicticio);
         boolean correcta = passwordVerifierPort.matches(clave, hash);
 
         if (credenciales.isEmpty()) {
+            if (intentosMaximos > 0) {
+                limitadorSolicitudesPort.permitir(claveInexistente(id), intentosMaximos, ventanaBloqueo());
+                if (inexistenteBloqueada(id)) {
+                    throw new CuentaBloqueadaException(minutosBloqueo);
+                }
+            }
             throw new CredencialesInvalidasException();
         }
         Long usuarioId = credenciales.get().usuarioId();
@@ -83,6 +97,19 @@ public class VerificadorCredenciales implements VerificarCredencialesUseCase {
         }
         bloqueoCuentaPort.reiniciar(usuarioId);
         return usuarioId;
+    }
+
+    private boolean inexistenteBloqueada(String id) {
+        return intentosMaximos > 0
+                && limitadorSolicitudesPort.superado(claveInexistente(id), intentosMaximos, ventanaBloqueo());
+    }
+
+    private static String claveInexistente(String id) {
+        return "login-inexistente:" + id;
+    }
+
+    private Duration ventanaBloqueo() {
+        return Duration.ofMinutes(minutosBloqueo);
     }
 
     private static long minutosRestantes(LocalDateTime ahora, LocalDateTime hasta) {
