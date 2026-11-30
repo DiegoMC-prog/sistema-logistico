@@ -33,7 +33,7 @@ Es un monorepo con dos aplicaciones independientes:
 - Ventas, caja, inventario, utilidad y compras, con rango de fechas y exportación a CSV.
 
 **Seguridad**
-- Login con JWT (token de acceso corto y refresh token), recuperación de contraseña por correo y revocación de sesiones.
+- Login con JWT: token de acceso corto que el frontend guarda solo en memoria y refresh token en una cookie `HttpOnly` + `SameSite=Strict` (el JavaScript no puede leerlo). Recuperación de contraseña por correo y revocación de sesiones.
 - Roles y permisos; el frontend oculta menús, rutas y botones según los permisos y el backend siempre los valida.
 - Roles predefinidos: `ADMIN`, `CAJERO`, `VENDEDOR` y `ENCARGADO_COMPRAS`. Hubo una confusión con el rol `REPOSITOR`: se cambia a `VENDEDOR`.
 

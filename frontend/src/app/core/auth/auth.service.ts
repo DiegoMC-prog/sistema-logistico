@@ -1,21 +1,27 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, finalize, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, finalize, map, of, retry, shareReplay, switchMap, tap, throwError, timer } from 'rxjs';
 import { API_URL } from '../api/api-url';
 import { AccionesCrud, PermisosCrud } from './permisos';
 import { CambiarPasswordRequest, LoginRequest, Perfil, TokenResponse } from './auth.models';
 
-const ACCESS_KEY = 'auth.access';
-const REFRESH_KEY = 'auth.refresh';
+/** Claves de versiones anteriores, que guardaban los tokens en localStorage: se borran al arrancar. */
+const CLAVES_ANTIGUAS = ['auth.access', 'auth.refresh'];
 
+/**
+ * Sesión del usuario.
+ *
+ * - El access token vive solo en memoria: no se guarda en localStorage, donde cualquier script (un XSS) podría leerlo.
+ * - El refresh token lo maneja el navegador en una cookie HttpOnly que el JavaScript no puede leer; se envía sola a
+ *   /auth/refresh y /auth/logout. Al recargar la página, {@link restaurarSesion} pide un access token nuevo con ella.
+ */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
 
-  private readonly _accessToken = signal<string | null>(this.read(ACCESS_KEY));
-  private readonly _refreshToken = signal<string | null>(this.read(REFRESH_KEY));
+  private readonly _accessToken = signal<string | null>(null);
   private readonly _perfil = signal<Perfil | null>(null);
   private refreshInFlight$: Observable<TokenResponse> | null = null;
 
@@ -24,30 +30,56 @@ export class AuthService {
   readonly isAuthenticated = computed(() => !!this._accessToken());
   readonly passwordTemporal = computed(() => this._perfil()?.passwordTemporal ?? false);
 
+  constructor() {
+    try {
+      CLAVES_ANTIGUAS.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      /* almacenamiento no disponible */
+    }
+  }
+
   login(req: LoginRequest): Observable<Perfil> {
     return this.http.post<TokenResponse>(`${API_URL}/auth/login`, req).pipe(
-      tap((t) => this.saveTokens(t)),
+      tap((t) => this._accessToken.set(t.accessToken)),
       switchMap(() => this.loadPerfil()),
     );
   }
 
-  /** Carga el perfil desde el backend (también tras recargar la página). */
+  /**
+   * Al arrancar la app: si la cookie de sesión sigue vigente, recupera el access token y el perfil. Nunca falla;
+   * sin sesión, el usuario simplemente queda sin autenticar y los guards lo mandan al login.
+   */
+  restaurarSesion(): Observable<void> {
+    return this.refresh().pipe(
+      switchMap(() => this.loadPerfil()),
+      map(() => undefined),
+      catchError(() => {
+        this.clear();
+        return of(undefined);
+      }),
+    );
+  }
+
+  /** Carga el perfil desde el backend. */
   loadPerfil(): Observable<Perfil> {
     return this.http.get<Perfil>(`${API_URL}/auth/me`).pipe(tap((p) => this._perfil.set(p)));
   }
 
-  /** Renueva tokens; las llamadas simultáneas comparten una sola petición. */
+  /**
+   * Renueva el access token con la cookie del refresh token; las llamadas simultáneas comparten una sola petición.
+   * Si otra pestaña acaba de rotar la cookie, esta petición pierde la carrera con un 401: se reintenta una vez,
+   * ya con la cookie nueva.
+   */
   refresh(): Observable<TokenResponse> {
-    const refreshToken = this._refreshToken();
-    if (!refreshToken) return throwError(() => new Error('Sin refresh token'));
-
-    this.refreshInFlight$ ??= this.http
-      .post<TokenResponse>(`${API_URL}/auth/refresh`, { refreshToken })
-      .pipe(
-        tap((t) => this.saveTokens(t)),
-        finalize(() => (this.refreshInFlight$ = null)),
-        shareReplay(1),
-      );
+    this.refreshInFlight$ ??= this.http.post<TokenResponse>(`${API_URL}/auth/refresh`, null).pipe(
+      retry({
+        count: 1,
+        delay: (err) => (err instanceof HttpErrorResponse && err.status === 401 ? timer(300) : throwError(() => err)),
+      }),
+      tap((t) => this._accessToken.set(t.accessToken)),
+      finalize(() => (this.refreshInFlight$ = null)),
+      shareReplay(1),
+    );
     return this.refreshInFlight$;
   }
 
@@ -69,20 +101,18 @@ export class AuthService {
     );
   }
 
+  /** Cierra la sesión en el backend (que además borra la cookie) y vuelve al login. */
   logout(): void {
-    const refreshToken = this._refreshToken();
-    const done = () => {
-      this.clear();
-      this.router.navigate(['/login']);
-    };
-    if (!refreshToken) return done();
     this.http
-      .post<void>(`${API_URL}/auth/logout`, { refreshToken })
+      .post<void>(`${API_URL}/auth/logout`, null)
       .pipe(catchError(() => of(null)))
-      .subscribe(done);
+      .subscribe(() => {
+        this.clear();
+        this.router.navigate(['/login']);
+      });
   }
 
-  /** Invalida los refresh tokens de todos los dispositivos y cierra esta sesión. */
+  /** Invalida las sesiones de todos los dispositivos y cierra esta. */
   logoutTodas(): Observable<void> {
     return this.http.post<void>(`${API_URL}/auth/logout-todas`, null).pipe(
       tap(() => {
@@ -92,13 +122,10 @@ export class AuthService {
     );
   }
 
-  /** Limpia la sesión local sin llamar al backend. */
+  /** Olvida la sesión en esta pestaña sin llamar al backend. */
   clear(): void {
     this._accessToken.set(null);
-    this._refreshToken.set(null);
     this._perfil.set(null);
-    this.write(ACCESS_KEY, null);
-    this.write(REFRESH_KEY, null);
   }
 
   hasPermission(permiso: string): boolean {
@@ -118,29 +145,5 @@ export class AuthService {
   hasAnyPermission(permisos: string | readonly string[]): boolean {
     const list = typeof permisos === 'string' ? [permisos] : permisos;
     return list.some((p) => this.hasPermission(p));
-  }
-
-  private saveTokens(t: TokenResponse): void {
-    this._accessToken.set(t.accessToken);
-    this._refreshToken.set(t.refreshToken);
-    this.write(ACCESS_KEY, t.accessToken);
-    this.write(REFRESH_KEY, t.refreshToken);
-  }
-
-  private read(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-
-  private write(key: string, value: string | null): void {
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    } catch {
-      /* almacenamiento no disponible: la sesión vive solo en memoria */
-    }
   }
 }

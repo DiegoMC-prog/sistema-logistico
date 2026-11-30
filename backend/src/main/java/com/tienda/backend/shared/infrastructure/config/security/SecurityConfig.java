@@ -68,7 +68,9 @@ public class SecurityConfig {
                                                    RevocacionTokensPort revocacionTokensPort,
                                                    RegistroSeguridadPort registroSeguridad) throws Exception {
         http
-                // Sin sesión ni cookies: CSRF no aplica, la identidad viaja en el token Bearer
+                // Sin sesión de servidor: la identidad viaja en el token Bearer, que el navegador no envía solo.
+                // La única cookie (refresh token, solo en /auth/refresh y /auth/logout) se protege con
+                // SameSite=Strict y la comprobación de Sec-Fetch-Site de CookieRefresh.
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
 
