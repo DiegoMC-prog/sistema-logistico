@@ -61,9 +61,9 @@ services:
         condition: service_healthy
     ports:
       # Solo este equipo. Desde fuera se entra por el tunel (nginx confia en sus cabeceras)
-      - "127.0.0.1:${WEB_PORT:-80}:80"
+      - "127.0.0.1:${WEB_PORT:-80}:8080"
       # Tambien IPv6: sin esto cada conexion a "localhost" desde Windows pierde ~200 ms intentando ::1
-      - "[::1]:${WEB_PORT:-80}:80"
+      - "[::1]:${WEB_PORT:-80}:8080"
 
   # Demostracion por Internet sin dominio ni cuenta (Cloudflare quick tunnel). No arranca salvo que se pida:
   #   docker compose --profile demo up -d
@@ -71,7 +71,7 @@ services:
     image: cloudflare/cloudflared:2026.11.2
     profiles: ["demo"]
     restart: unless-stopped
-    command: tunnel --no-autoupdate --url http://web:80
+    command: tunnel --no-autoupdate --url http://web:8080
     depends_on:
       - web
 
