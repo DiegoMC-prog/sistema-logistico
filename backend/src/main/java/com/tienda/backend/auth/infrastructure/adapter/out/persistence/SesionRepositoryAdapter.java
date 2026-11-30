@@ -24,13 +24,18 @@ public class SesionRepositoryAdapter implements SesionRepositoryPort {
     }
 
     @Override
+    public Optional<Sesion> findByRefreshTokenHashAnterior(String refreshTokenHash) {
+        return sesionJpaRepository.findFirstByRefreshTokenHashAnterior(refreshTokenHash).map(this::toDomain);
+    }
+
+    @Override
     public void revocarTodasDeUsuario(Long usuarioId, LocalDateTime ahora) {
         sesionJpaRepository.revocarTodasDeUsuario(usuarioId, ahora);
     }
 
     private Sesion toDomain(SesionEntity e) {
         return new Sesion(e.getId(), e.getUsuarioId(), e.getRefreshTokenHash(), e.getExpiraAt(),
-                e.getRevocadaAt(), e.getIp(), e.getUserAgent());
+                e.getRevocadaAt(), e.getIp(), e.getUserAgent(), e.getRefreshTokenHashAnterior(), e.getRotadaAt());
     }
 
     private SesionEntity toEntity(Sesion s) {
@@ -42,6 +47,8 @@ public class SesionRepositoryAdapter implements SesionRepositoryPort {
                 .revocadaAt(s.getRevocadaAt())
                 .ip(s.getIp())
                 .userAgent(s.getUserAgent())
+                .refreshTokenHashAnterior(s.getRefreshTokenHashAnterior())
+                .rotadaAt(s.getRotadaAt())
                 .build();
     }
 }

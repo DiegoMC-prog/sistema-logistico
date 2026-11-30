@@ -43,6 +43,9 @@ import java.util.Optional;
 public class AuthService implements LoginUseCase, RefrescarSesionUseCase, CerrarSesionUseCase,
         CambiarPasswordUseCase, ObtenerPerfilUseCase, RevocarAccesoUseCase {
 
+    /** Margen tras una rotación en que el token anterior aún puede llegar sin ser robo (dos pestañas a la vez). */
+    static final Duration GRACIA_ROTACION = Duration.ofSeconds(30);
+
     private final UsuarioAutenticacionPort usuarioAutenticacionPort;
     private final SesionRepositoryPort sesionRepositoryPort;
     private final TokenPort tokenPort;
@@ -126,9 +129,13 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     @Transactional(noRollbackFor = RefreshTokenInvalidoException.class)
     public ParTokens refrescar(String refreshToken) {
         LocalDateTime ahora = LocalDateTime.now();
-        Sesion sesion = sesionRepositoryPort
-                .findByRefreshTokenHash(tokenPort.hashRefreshToken(refreshToken == null ? "" : refreshToken))
-                .orElseThrow(RefreshTokenInvalidoException::new);
+        String hash = tokenPort.hashRefreshToken(refreshToken == null ? "" : refreshToken);
+        Optional<Sesion> encontrada = sesionRepositoryPort.findByRefreshTokenHash(hash);
+        if (encontrada.isEmpty()) {
+            detectarReuso(hash, ahora);
+            throw new RefreshTokenInvalidoException();
+        }
+        Sesion sesion = encontrada.get();
 
         if (!sesion.estaVigente(ahora)) {
             throw new RefreshTokenInvalidoException();
@@ -143,7 +150,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
         }
 
         String nuevoRefresh = tokenPort.generarRefreshToken();
-        sesion.rotar(tokenPort.hashRefreshToken(nuevoRefresh), ahora.plusDays(tokenPort.diasDeVidaRefresh()));
+        sesion.rotar(tokenPort.hashRefreshToken(nuevoRefresh), ahora.plusDays(tokenPort.diasDeVidaRefresh()), ahora);
         sesionRepositoryPort.save(sesion);
 
         return new ParTokens(tokenPort.emitirAcceso(datos.get()), nuevoRefresh,
@@ -210,6 +217,20 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     public void revocarAccesoDeRol(Long rolId) {
         List<Long> usuarioIds = usuarioAutenticacionPort.usuarioIdsPorRol(rolId);
         usuarioIds.forEach(this::revocarAcceso);
+    }
+
+    /**
+     * Un refresh token ya rotado que vuelve a aparecer fuera del margen de gracia es una copia: alguien se lo llevó.
+     * Como no se sabe quién es el legítimo, se cierran todas las sesiones del usuario (también la del atacante).
+     */
+    private void detectarReuso(String hash, LocalDateTime ahora) {
+        sesionRepositoryPort.findByRefreshTokenHashAnterior(hash)
+                .filter(s -> s.reusoSospechoso(ahora, GRACIA_ROTACION))
+                .ifPresent(s -> {
+                    revocarAcceso(s.getUsuarioId());
+                    registroSeguridad.registrar(TipoEventoSeguridad.REFRESH_REUTILIZADO, "usuario id " + s.getUsuarioId(),
+                            "refresh token ya rotado presentado de nuevo: se cerraron todas sus sesiones");
+                });
     }
 
     private void revocarAcceso(Long usuarioId) {

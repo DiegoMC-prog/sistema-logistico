@@ -12,6 +12,8 @@ public interface SesionJpaRepository extends JpaRepository<SesionEntity, Long> {
 
     Optional<SesionEntity> findByRefreshTokenHash(String refreshTokenHash);
 
+    Optional<SesionEntity> findFirstByRefreshTokenHashAnterior(String refreshTokenHashAnterior);
+
     @Modifying
     @Query("update SesionEntity s set s.revocadaAt = :ahora where s.usuarioId = :usuarioId and s.revocadaAt is null")
     int revocarTodasDeUsuario(@Param("usuarioId") Long usuarioId, @Param("ahora") LocalDateTime ahora);

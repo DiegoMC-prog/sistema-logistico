@@ -28,6 +28,12 @@ public class SesionEntity {
     @Column(name = "revocada_at")
     private LocalDateTime revocadaAt;
 
+    @Column(name = "refresh_token_hash_anterior", length = 64)
+    private String refreshTokenHashAnterior;
+
+    @Column(name = "rotada_at")
+    private LocalDateTime rotadaAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
