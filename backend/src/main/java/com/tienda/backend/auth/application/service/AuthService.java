@@ -1,5 +1,6 @@
 package com.tienda.backend.auth.application.service;
 
+import com.tienda.backend.auth.application.model.ContactoUsuario;
 import com.tienda.backend.auth.application.model.CredencialesUsuario;
 import com.tienda.backend.auth.application.model.DatosAcceso;
 import com.tienda.backend.auth.application.model.LoginComando;
@@ -228,7 +229,9 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
                 .filter(s -> s.reusoSospechoso(ahora, GRACIA_ROTACION))
                 .ifPresent(s -> {
                     revocarAcceso(s.getUsuarioId());
-                    registroSeguridad.registrar(TipoEventoSeguridad.REFRESH_REUTILIZADO, "usuario id " + s.getUsuarioId(),
+                    registroSeguridad.registrar(TipoEventoSeguridad.REFRESH_REUTILIZADO,
+                            usuarioAutenticacionPort.buscarContactoPorId(s.getUsuarioId())
+                                    .map(ContactoUsuario::username).orElse("id:" + s.getUsuarioId()),
                             "refresh token ya rotado presentado de nuevo: se cerraron todas sus sesiones");
                 });
     }
