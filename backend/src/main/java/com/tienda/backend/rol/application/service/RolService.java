@@ -20,6 +20,8 @@ import com.tienda.backend.rol.domain.exception.RolNotFoundException;
 import com.tienda.backend.rol.domain.model.Rol;
 import com.tienda.backend.shared.application.event.AccesoDeRolModificado;
 import com.tienda.backend.shared.application.model.PageResult;
+import com.tienda.backend.shared.application.port.out.UsuarioActualPort;
+import com.tienda.backend.shared.domain.exception.AccesoDenegadoException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -28,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +42,7 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
     private final PermisoConsultaPort permisoConsultaPort;
     private final UsuarioConsultaPort usuarioConsultaPort;
     private final ApplicationEventPublisher eventos;
+    private final UsuarioActualPort usuarioActualPort;
 
     @Override
     @Transactional
@@ -108,6 +113,18 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
             Set<Long> faltantes = new HashSet<>(solicitados);
             permisos.forEach(p -> faltantes.remove(p.getId()));
             throw new PermisoNotFoundException(faltantes);
+        }
+
+        // Solo se agregan permisos que uno mismo tiene: si no, quien arma roles se daría cualquier permiso a sí mismo
+        Set<Long> actuales = rolRepositoryPort.findPermisoIdsByRolId(rolId);
+        Set<String> sinPermiso = permisos.stream()
+                .filter(p -> !actuales.contains(p.getId()))
+                .map(Permiso::getNombre)
+                .filter(nombre -> !usuarioActualPort.tienePermiso(nombre))
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (!sinPermiso.isEmpty()) {
+            throw new AccesoDenegadoException(
+                    "No puede agregar permisos que usted no tiene: " + String.join(", ", sinPermiso));
         }
 
         rolRepositoryPort.reemplazarPermisos(rolId, solicitados);

@@ -6,6 +6,7 @@ import com.tienda.backend.shared.application.event.AccesoUsuarioModificado;
 import com.tienda.backend.shared.application.model.PageResult;
 import com.tienda.backend.shared.application.port.out.UsuarioActualPort;
 import com.tienda.backend.shared.application.port.out.EnviadorCorreoPort;
+import com.tienda.backend.shared.domain.exception.AccesoDenegadoException;
 import com.tienda.backend.usuario.application.mail.CorreoPasswordTemporal;
 import com.tienda.backend.usuario.application.model.CrearUsuarioComando;
 import com.tienda.backend.usuario.application.model.EditarUsuarioComando;
@@ -86,6 +87,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public UsuarioDetalle editar(Long id, EditarUsuarioComando comando) {
         Usuario usuario = buscar(id);
+        exigirPermisosDelUsuario(id, "editar");
         usuario.editar(comando.nombre(), comando.email());
 
         if (usuarioRepositoryPort.existsByEmailAndIdNot(usuario.getEmail(), id)) {
@@ -132,6 +134,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public void eliminar(Long id) {
         Usuario usuario = buscar(id);
+        exigirPermisosDelUsuario(id, "eliminar");
         protegerUltimoAdministrador(usuario);
         usuarioRepositoryPort.deleteById(id);
         eventos.publishEvent(new AccesoUsuarioModificado(id));
@@ -141,6 +144,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public UsuarioDetalle activar(Long id) {
         Usuario usuario = buscar(id);
+        exigirPermisosDelUsuario(id, "activar");
         usuario.activar();
         return detalle(usuarioRepositoryPort.save(usuario));
     }
@@ -149,6 +153,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public UsuarioDetalle desactivar(Long id) {
         Usuario usuario = buscar(id);
+        exigirPermisosDelUsuario(id, "desactivar");
         protegerUltimoAdministrador(usuario);
         usuario.desactivar();
         UsuarioDetalle detalle = detalle(usuarioRepositoryPort.save(usuario));
@@ -161,6 +166,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public void restablecerPassword(Long id) {
         Usuario usuario = buscar(id);
+        exigirPermisosDelUsuario(id, "restablecer la contraseña de");
 
         String passwordTemporal = passwordGeneratorPort.generar();
         usuario.asignarPasswordTemporal(passwordHasherPort.encode(passwordTemporal));
@@ -177,6 +183,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     @Transactional
     public UsuarioDetalle asignarRoles(Long usuarioId, Set<Long> rolIds) {
         Usuario usuario = buscar(usuarioId);
+        exigirPermisosDelUsuario(usuarioId, "cambiar los roles de");
 
         Set<Long> solicitados = rolIds == null ? Set.of() : rolIds;
         List<Rol> roles = solicitados.isEmpty() ? List.of() : rolConsultaPort.obtenerPorIds(solicitados);
@@ -184,6 +191,12 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
             Set<Long> faltantes = new HashSet<>(solicitados);
             roles.forEach(r -> faltantes.remove(r.getId()));
             throw new RolNotFoundException(faltantes);
+        }
+        // No se puede dar un rol con permisos que uno mismo no tiene (p. ej. asignarse ADMIN)
+        Set<String> sinPermiso = permisosQueNoTiene(solicitados);
+        if (!sinPermiso.isEmpty()) {
+            throw new AccesoDenegadoException(
+                    "No puede asignar roles con permisos que usted no tiene: " + String.join(", ", sinPermiso));
         }
 
         // Quitar el rol ADMIN al último administrador activo dejaría el sistema sin administradores.
@@ -196,6 +209,23 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         // Los roles y permisos viajan dentro del token: el token actual del usuario deja de ser válido.
         eventos.publishEvent(new AccesoUsuarioModificado(usuarioId));
         return new UsuarioDetalle(usuario, roles.stream().sorted(Comparator.comparing(Rol::getId)).toList());
+    }
+
+    /**
+     * Nadie administra a un usuario que tiene permisos que él mismo no tiene. Sin esto, quien solo puede editar
+     * usuarios le cambiaría el correo a un administrador y tomaría su cuenta con "olvidé mi contraseña".
+     */
+    private void exigirPermisosDelUsuario(Long usuarioId, String accion) {
+        if (!permisosQueNoTiene(usuarioRepositoryPort.findRolIdsByUsuarioId(usuarioId)).isEmpty()) {
+            throw new AccesoDenegadoException(
+                    "No puede " + accion + " un usuario que tiene permisos que usted no tiene.");
+        }
+    }
+
+    private Set<String> permisosQueNoTiene(Collection<Long> rolIds) {
+        return rolConsultaPort.nombresPermisos(rolIds).stream()
+                .filter(permiso -> !usuarioActualPort.tienePermiso(permiso))
+                .collect(Collectors.toCollection(java.util.TreeSet::new));
     }
 
     private Usuario buscar(Long id) {
