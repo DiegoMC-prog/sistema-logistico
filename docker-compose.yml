@@ -43,6 +43,9 @@ services:
       SERVER_PORT: 8080
       # Detras de Nginx: la IP real del cliente llega en X-Forwarded-For (limite de solicitudes por IP)
       SERVER_FORWARD_HEADERS_STRATEGY: native
+    # Logs en archivo (/app/logs/backend.log): sobreviven a reconstruir o recrear el contenedor
+    volumes:
+      - backend-logs:/app/logs
     healthcheck:
       test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8080"]
       interval: 5s
@@ -74,3 +77,4 @@ services:
 
 volumes:
   pgdata:
+  backend-logs:

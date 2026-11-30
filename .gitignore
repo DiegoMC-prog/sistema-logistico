@@ -23,6 +23,7 @@ out/
 .angular/
 *.class
 *.log
+logs/
 
 # IDEs y sistema operativo
 .idea/
