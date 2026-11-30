@@ -54,7 +54,7 @@ Módulos: `auth`, `usuario`, `rol`, `permiso`, `categoria`, `producto`, `unidadm
 
 - Esquema y datos base con **Flyway** (`db/migration`); Hibernate solo valida.
 - Errores en formato `ProblemDetail` (JSON) con mensajes en español.
-- Documentación interactiva de la API: Swagger UI en `http://localhost:8080/swagger-ui.html`.
+- Documentación interactiva de la API: Swagger UI en `http://localhost:8080/swagger-ui.html` (requiere `SWAGGER_HABILITADO=true` en `backend/.env`; está apagado por defecto).
 
 **Frontend: Angular standalone** con carga diferida por módulo (`core/`, `features/`, `shared/`), guards de autenticación y permisos, interceptor que renueva la sesión y tema claro/oscuro.
 

@@ -10,6 +10,7 @@ import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Exporta una lista de registros ({@code record}) a CSV: una columna por componente, con el nombre del componente
@@ -17,6 +18,7 @@ import java.util.List;
  */
 final class CsvSupport {
     private static final byte[] BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+    private static final Pattern NUMERO = Pattern.compile("-?\\d+(\\.\\d+)?");
 
     private CsvSupport() {
     }
@@ -62,8 +64,9 @@ final class CsvSupport {
     /** Comillas si el texto lleva coma, comillas o saltos de línea. Y neutraliza fórmulas de hoja de cálculo. */
     private static String escapar(String texto) {
         String t = texto;
-        // Un texto que empieza con = + - @ se interpretaría como fórmula al abrirlo en Excel
-        if (!t.isEmpty() && "=+@".indexOf(t.charAt(0)) >= 0) {
+        // Un texto que empieza con = + - @ (o tabulador / retorno) se interpretaría como fórmula al abrirlo en Excel.
+        // Un número negativo también empieza con "-": ese se deja tal cual para que siga siendo un número.
+        if (!t.isEmpty() && "=+-@\t\r".indexOf(t.charAt(0)) >= 0 && !NUMERO.matcher(t).matches()) {
             t = "'" + t;
         }
         if (t.contains(",") || t.contains("\"") || t.contains("\n") || t.contains("\r")) {

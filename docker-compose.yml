@@ -20,7 +20,8 @@ services:
 
   # Servidor de correo de pruebas: los correos (p. ej. recuperar contrasena) se ven en http://localhost:8025
   mail:
-    image: axllent/mailpit
+    # Versiones fijas: una etiqueta movil (latest) cambia la imagen sin aviso en el siguiente pull
+    image: axllent/mailpit:v1.34.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MAIL_UI_PORT:-8025}:8025"
@@ -64,7 +65,7 @@ services:
   # Demostracion por Internet sin dominio ni cuenta (Cloudflare quick tunnel). No arranca salvo que se pida:
   #   docker compose --profile demo up -d
   tunel:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.11.2
     profiles: ["demo"]
     restart: unless-stopped
     command: tunnel --no-autoupdate --url http://web:80
