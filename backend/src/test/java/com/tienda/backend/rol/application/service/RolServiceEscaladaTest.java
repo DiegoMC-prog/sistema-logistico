@@ -5,6 +5,8 @@ import com.tienda.backend.rol.application.port.out.PermisoConsultaPort;
 import com.tienda.backend.rol.application.port.out.RolRepositoryPort;
 import com.tienda.backend.rol.application.port.out.UsuarioConsultaPort;
 import com.tienda.backend.rol.domain.model.Rol;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import com.tienda.backend.shared.application.port.out.UsuarioActualPort;
 import com.tienda.backend.shared.domain.exception.AccesoDenegadoException;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,7 @@ class RolServiceEscaladaTest {
 
     private RolRepositoryPort rolesRepo;
     private PermisoConsultaPort permisos;
+    private RegistroSeguridadPort registro;
     private RolService servicio;
 
     @BeforeEach
@@ -40,8 +43,9 @@ class RolServiceEscaladaTest {
         rolesRepo = mock(RolRepositoryPort.class);
         permisos = mock(PermisoConsultaPort.class);
         UsuarioActualPort actual = mock(UsuarioActualPort.class);
+        registro = mock(RegistroSeguridadPort.class);
         servicio = new RolService(rolesRepo, permisos, mock(UsuarioConsultaPort.class),
-                mock(ApplicationEventPublisher.class), actual);
+                mock(ApplicationEventPublisher.class), actual, registro);
 
         when(rolesRepo.findById(ROL)).thenReturn(Optional.of(new Rol(ROL, "SUPERVISOR")));
         // El rol ya tiene USUARIO_ELIMINAR (lo puso un administrador)
@@ -68,5 +72,8 @@ class RolServiceEscaladaTest {
         servicio.asignarPermisos(ROL, Set.of(1L, 2L, 3L));
 
         verify(rolesRepo).reemplazarPermisos(ROL, Set.of(1L, 2L, 3L));
+        // El registro de seguridad deja qué se agregó
+        verify(registro).registrar(TipoEventoSeguridad.ROL_PERMISOS_CAMBIADOS, "SUPERVISOR",
+                "+ROL_ASIGNAR_PERMISOS, +VENTA_VER");
     }
 }

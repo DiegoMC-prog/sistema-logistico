@@ -64,7 +64,7 @@ class RestablecimientoPasswordServiceTest {
         avisoCambio = mock(NotificadorCambioPasswordPort.class);
         servicio = new RestablecimientoPasswordService(usuarios, tokens, sesiones, revocacion, tokenPort, passwords,
                 limitador, notificador, avisoCambio,
-                mock(com.tienda.backend.auth.application.port.out.BloqueoCuentaPort.class));
+                mock(com.tienda.backend.auth.application.port.out.BloqueoCuentaPort.class), mock(com.tienda.backend.shared.application.port.out.RegistroSeguridadPort.class));
 
         when(limitador.permitir(anyString())).thenReturn(true);
         when(tokenPort.generarTokenOpaco()).thenReturn("TOKEN-EN-CLARO");

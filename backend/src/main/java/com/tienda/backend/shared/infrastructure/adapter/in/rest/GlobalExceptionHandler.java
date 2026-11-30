@@ -9,6 +9,10 @@ import com.tienda.backend.shared.domain.exception.DemasiadasSolicitudesException
 import com.tienda.backend.shared.domain.exception.InvalidBusinessRuleException;
 import com.tienda.backend.shared.domain.exception.ResourceNotFoundException;
 import com.tienda.backend.shared.domain.exception.ServicioExternoException;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -27,7 +31,10 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class GlobalExceptionHandler {
+
+    private final RegistroSeguridadPort registroSeguridad;
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ProblemDetail handleNotFound(ResourceNotFoundException ex) {
@@ -45,7 +52,10 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AccesoDenegadoException.class)
-    public ProblemDetail handleAccesoDenegado(AccesoDenegadoException ex) {
+    public ProblemDetail handleAccesoDenegado(AccesoDenegadoException ex, HttpServletRequest request) {
+        // Denegado por una regla del servicio (turno o venta ajena, escalada de permisos...), no por la URL
+        registroSeguridad.registrar(TipoEventoSeguridad.ACCESO_DENEGADO, null,
+                request.getMethod() + " " + request.getRequestURI() + ": " + ex.getMessage());
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 

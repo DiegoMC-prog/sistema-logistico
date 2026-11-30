@@ -5,6 +5,8 @@ import com.tienda.backend.auth.application.port.out.TokenPort;
 import com.tienda.backend.auth.infrastructure.config.JwtProperties;
 import com.tienda.backend.auth.infrastructure.security.JwtAuthenticationFilter;
 import com.tienda.backend.auth.infrastructure.security.RespuestaSeguridad;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -63,7 +65,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenPort tokenPort,
-                                                   RevocacionTokensPort revocacionTokensPort) throws Exception {
+                                                   RevocacionTokensPort revocacionTokensPort,
+                                                   RegistroSeguridadPort registroSeguridad) throws Exception {
         http
                 // Sin sesión ni cookies: CSRF no aplica, la identidad viaja en el token Bearer
                 .csrf(AbstractHttpConfigurer::disable)
@@ -244,9 +247,12 @@ public class SecurityConfig {
                         .authenticationEntryPoint((request, response, ex) -> RespuestaSeguridad.escribir(
                                 response, HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized",
                                 "Autenticación requerida o token inválido."))
-                        .accessDeniedHandler((request, response, ex) -> RespuestaSeguridad.escribir(
-                                response, HttpServletResponse.SC_FORBIDDEN, "Forbidden",
-                                "No tiene permiso para esta operación."))
+                        .accessDeniedHandler((request, response, ex) -> {
+                            registroSeguridad.registrar(TipoEventoSeguridad.ACCESO_DENEGADO, null,
+                                    request.getMethod() + " " + request.getRequestURI());
+                            RespuestaSeguridad.escribir(response, HttpServletResponse.SC_FORBIDDEN, "Forbidden",
+                                    "No tiene permiso para esta operación.");
+                        })
                 )
 
                 .addFilterBefore(new JwtAuthenticationFilter(tokenPort, revocacionTokensPort),

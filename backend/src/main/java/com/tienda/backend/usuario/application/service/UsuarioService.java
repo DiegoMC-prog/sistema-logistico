@@ -4,6 +4,8 @@ import com.tienda.backend.rol.domain.exception.RolNotFoundException;
 import com.tienda.backend.rol.domain.model.Rol;
 import com.tienda.backend.shared.application.event.AccesoUsuarioModificado;
 import com.tienda.backend.shared.application.model.PageResult;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import com.tienda.backend.shared.application.port.out.UsuarioActualPort;
 import com.tienda.backend.shared.application.port.out.EnviadorCorreoPort;
 import com.tienda.backend.shared.domain.exception.AccesoDenegadoException;
@@ -34,6 +36,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -57,6 +60,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     private final EnviadorCorreoPort enviadorCorreoPort;
     private final ApplicationEventPublisher eventos;
     private final UsuarioActualPort usuarioActualPort;
+    private final RegistroSeguridadPort registroSeguridad;
 
     /**
      * La contraseña no la elige quien crea el usuario: se genera, se guarda hasheada y se envía por correo.
@@ -79,6 +83,8 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         Usuario guardado = usuarioRepositoryPort.save(usuario);
         enviadorCorreoPort.enviar(CorreoPasswordTemporal.crear(
                 guardado.getEmail(), guardado.getNombre(), guardado.getUsername(), passwordTemporal));
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_CREADO, guardado.getUsername(),
+                "correo: " + guardado.getEmail());
 
         return new UsuarioDetalle(guardado, List.of());
     }
@@ -88,13 +94,26 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
     public UsuarioDetalle editar(Long id, EditarUsuarioComando comando) {
         Usuario usuario = buscar(id);
         exigirPermisosDelUsuario(id, "editar");
+        String correoAnterior = usuario.getEmail();
+        String nombreAnterior = usuario.getNombre();
         usuario.editar(comando.nombre(), comando.email());
 
         if (usuarioRepositoryPort.existsByEmailAndIdNot(usuario.getEmail(), id)) {
             throw new UsuarioEmailDuplicadoException(usuario.getEmail());
         }
 
-        return detalle(usuarioRepositoryPort.save(usuario));
+        UsuarioDetalle detalle = detalle(usuarioRepositoryPort.save(usuario));
+        List<String> cambios = new ArrayList<>();
+        if (!Objects.equals(correoAnterior, usuario.getEmail())) {
+            // Por el correo llega "olvidé mi contraseña": su cambio es el dato clave ante una toma de cuenta
+            cambios.add("correo: " + correoAnterior + " -> " + usuario.getEmail());
+        }
+        if (!Objects.equals(nombreAnterior, usuario.getNombre())) {
+            cambios.add("nombre: " + nombreAnterior + " -> " + usuario.getNombre());
+        }
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_EDITADO, usuario.getUsername(),
+                cambios.isEmpty() ? "sin cambios" : String.join("; ", cambios));
+        return detalle;
     }
 
     @Override
@@ -138,6 +157,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         protegerUltimoAdministrador(usuario);
         usuarioRepositoryPort.deleteById(id);
         eventos.publishEvent(new AccesoUsuarioModificado(id));
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_ELIMINADO, usuario.getUsername(), null);
     }
 
     @Override
@@ -146,7 +166,9 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         Usuario usuario = buscar(id);
         exigirPermisosDelUsuario(id, "activar");
         usuario.activar();
-        return detalle(usuarioRepositoryPort.save(usuario));
+        UsuarioDetalle detalle = detalle(usuarioRepositoryPort.save(usuario));
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_ACTIVADO, usuario.getUsername(), null);
+        return detalle;
     }
 
     @Override
@@ -158,6 +180,7 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         usuario.desactivar();
         UsuarioDetalle detalle = detalle(usuarioRepositoryPort.save(usuario));
         eventos.publishEvent(new AccesoUsuarioModificado(id));
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_DESACTIVADO, usuario.getUsername(), null);
         return detalle;
     }
 
@@ -177,6 +200,8 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
 
         // La contraseña anterior deja de valer: se cierran las sesiones abiertas del usuario.
         eventos.publishEvent(new AccesoUsuarioModificado(id));
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_PASSWORD_RESTABLECIDA, usuario.getUsername(),
+                "contraseña temporal enviada a " + usuario.getEmail());
     }
 
     @Override
@@ -205,7 +230,10 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
             protegerUltimoAdministrador(usuario);
         }
 
+        Set<Long> rolesAntes = usuarioRepositoryPort.findRolIdsByUsuarioId(usuarioId);
         usuarioRepositoryPort.reemplazarRoles(usuarioId, solicitados, usuarioActualPort.nombre());
+        registroSeguridad.registrar(TipoEventoSeguridad.USUARIO_ROLES_CAMBIADOS, usuario.getUsername(),
+                nombresRoles(rolesAntes) + " -> " + nombresRoles(solicitados));
         // Los roles y permisos viajan dentro del token: el token actual del usuario deja de ser válido.
         eventos.publishEvent(new AccesoUsuarioModificado(usuarioId));
         return new UsuarioDetalle(usuario, roles.stream().sorted(Comparator.comparing(Rol::getId)).toList());
@@ -226,6 +254,11 @@ public class UsuarioService implements CrearUsuarioUseCase, EditarUsuarioUseCase
         return rolConsultaPort.nombresPermisos(rolIds).stream()
                 .filter(permiso -> !usuarioActualPort.tienePermiso(permiso))
                 .collect(Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    private String nombresRoles(Set<Long> rolIds) {
+        return rolIds.isEmpty() ? "[]" : rolConsultaPort.obtenerPorIds(rolIds).stream()
+                .map(Rol::getNombre).sorted().collect(Collectors.joining(", ", "[", "]"));
     }
 
     private Usuario buscar(Long id) {

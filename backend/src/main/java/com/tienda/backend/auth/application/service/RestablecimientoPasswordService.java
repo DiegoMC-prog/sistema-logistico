@@ -19,6 +19,8 @@ import com.tienda.backend.auth.domain.exception.TokenRestablecimientoInvalidoExc
 import com.tienda.backend.auth.domain.model.PoliticaPassword;
 import com.tienda.backend.auth.domain.model.TokenRestablecimiento;
 import com.tienda.backend.shared.domain.exception.DemasiadasSolicitudesException;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,12 +52,15 @@ public class RestablecimientoPasswordService implements SolicitarRestablecimient
     private final NotificadorRestablecimientoPort notificadorRestablecimientoPort;
     private final NotificadorCambioPasswordPort notificadorCambioPasswordPort;
     private final BloqueoCuentaPort bloqueoCuentaPort;
+    private final RegistroSeguridadPort registroSeguridad;
 
     @Override
     @Transactional
     public void solicitar(String identificador, String ip) {
         // El límite por IP sí se informa (429): no depende de que la cuenta exista, así que no revela nada
         if (!limitadorSolicitudesPort.permitir("ip:" + (ip == null ? "desconocida" : ip))) {
+            registroSeguridad.registrar(TipoEventoSeguridad.RESTABLECIMIENTO_SOLICITADO, identificador,
+                    "rechazado: limite por IP");
             throw new DemasiadasSolicitudesException("Demasiadas solicitudes. Intente de nuevo en unos minutos.");
         }
 
@@ -66,6 +71,8 @@ public class RestablecimientoPasswordService implements SolicitarRestablecimient
         Optional<ContactoUsuario> contacto = usuarioAutenticacionPort.buscarContactoPorIdentificador(buscado)
                 .filter(ContactoUsuario::activo);
         if (contacto.isEmpty()) {
+            registroSeguridad.registrar(TipoEventoSeguridad.RESTABLECIMIENTO_SOLICITADO, buscado,
+                    "sin envio: cuenta inexistente o inactiva");
             return;   // misma respuesta que si existiera
         }
 
@@ -73,6 +80,8 @@ public class RestablecimientoPasswordService implements SolicitarRestablecimient
         LocalDateTime ahora = LocalDateTime.now();
         if (restablecimientoRepositoryPort.contarSolicitudesDesde(usuarioId, ahora.minusHours(1))
                 >= MAX_SOLICITUDES_POR_CUENTA_POR_HORA) {
+            registroSeguridad.registrar(TipoEventoSeguridad.RESTABLECIMIENTO_SOLICITADO, contacto.get().username(),
+                    "sin envio: limite de enlaces por hora de la cuenta");
             return;
         }
 
@@ -81,6 +90,8 @@ public class RestablecimientoPasswordService implements SolicitarRestablecimient
         restablecimientoRepositoryPort.save(TokenRestablecimiento.nuevo(usuarioId, tokenPort.hashTokenOpaco(token),
                 ahora.plusMinutes(MINUTOS_VALIDEZ), ip));
         notificadorRestablecimientoPort.enviarEnlace(contacto.get(), token, MINUTOS_VALIDEZ);
+        registroSeguridad.registrar(TipoEventoSeguridad.RESTABLECIMIENTO_SOLICITADO, contacto.get().username(),
+                "enlace enviado a " + contacto.get().email());
     }
 
     @Override
@@ -111,6 +122,10 @@ public class RestablecimientoPasswordService implements SolicitarRestablecimient
         // La contraseña anterior deja de valer: nadie que la tuviera conserva la sesión
         sesionRepositoryPort.revocarTodasDeUsuario(usuarioId, ahora);
         revocacionTokensPort.revocar(usuarioId);
+
+        registroSeguridad.registrar(TipoEventoSeguridad.RESTABLECIMIENTO_COMPLETADO,
+                usuarioAutenticacionPort.buscarContactoPorId(usuarioId).map(ContactoUsuario::username)
+                        .orElse("id " + usuarioId), null);
 
         // Aviso al dueño de la cuenta: si no fue él quien lo pidió, es la señal para que reaccione
         usuarioAutenticacionPort.buscarContactoPorId(usuarioId)

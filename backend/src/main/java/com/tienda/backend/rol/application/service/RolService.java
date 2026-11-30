@@ -20,6 +20,8 @@ import com.tienda.backend.rol.domain.exception.RolNotFoundException;
 import com.tienda.backend.rol.domain.model.Rol;
 import com.tienda.backend.shared.application.event.AccesoDeRolModificado;
 import com.tienda.backend.shared.application.model.PageResult;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import com.tienda.backend.shared.application.port.out.UsuarioActualPort;
 import com.tienda.backend.shared.domain.exception.AccesoDenegadoException;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -43,6 +46,7 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
     private final UsuarioConsultaPort usuarioConsultaPort;
     private final ApplicationEventPublisher eventos;
     private final UsuarioActualPort usuarioActualPort;
+    private final RegistroSeguridadPort registroSeguridad;
 
     @Override
     @Transactional
@@ -50,7 +54,9 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
         if (rolRepositoryPort.existsByNombre(rol.getNombre())) {
             throw new RolNombreDuplicadoException(rol.getNombre());
         }
-        return rolRepositoryPort.save(rol);
+        Rol guardado = rolRepositoryPort.save(rol);
+        registroSeguridad.registrar(TipoEventoSeguridad.ROL_CREADO, guardado.getNombre(), null);
+        return guardado;
     }
 
     @Override
@@ -64,7 +70,10 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
             throw new RolNombreDuplicadoException(datos.getNombre());
         }
 
+        String nombreAnterior = existente.getNombre();
         existente.editarNombre(datos.getNombre());
+        registroSeguridad.registrar(TipoEventoSeguridad.ROL_EDITADO, datos.getNombre(),
+                "nombre: " + nombreAnterior + " -> " + datos.getNombre());
         Rol guardado = rolRepositoryPort.save(existente);
         // El nombre del rol viaja dentro del token de sus usuarios.
         eventos.publishEvent(new AccesoDeRolModificado(id));
@@ -96,6 +105,7 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
             throw new RolEnUsoException(rol.getNombre());
         }
         rolRepositoryPort.deleteById(id);
+        registroSeguridad.registrar(TipoEventoSeguridad.ROL_ELIMINADO, rol.getNombre(), null);
     }
 
     @Override
@@ -128,9 +138,26 @@ public class RolService implements CrearRolUseCase, EditarRolUseCase, ListarRolU
         }
 
         rolRepositoryPort.reemplazarPermisos(rolId, solicitados);
+        registroSeguridad.registrar(TipoEventoSeguridad.ROL_PERMISOS_CAMBIADOS, rol.getNombre(),
+                cambiosDePermisos(actuales, permisos));
         // Los permisos viajan dentro del token: los tokens de todos los usuarios del rol dejan de ser válidos.
         eventos.publishEvent(new AccesoDeRolModificado(rolId));
         return new RolDetalle(rol, permisos);
+    }
+
+    /** Lo que se agregó (+) y lo que se quitó (-), p. ej. "+VENTA_VER, -VENTA_ANULAR". */
+    private String cambiosDePermisos(Set<Long> antes, List<Permiso> despues) {
+        Set<Long> idsDespues = despues.stream().map(Permiso::getId).collect(Collectors.toSet());
+        Set<Long> quitadosIds = new HashSet<>(antes);
+        quitadosIds.removeAll(idsDespues);
+        List<String> cambios = new ArrayList<>();
+        despues.stream().filter(p -> !antes.contains(p.getId())).map(p -> "+" + p.getNombre()).sorted()
+                .forEach(cambios::add);
+        if (!quitadosIds.isEmpty()) {
+            permisoConsultaPort.obtenerPorIds(quitadosIds).stream().map(p -> "-" + p.getNombre()).sorted()
+                    .forEach(cambios::add);
+        }
+        return cambios.isEmpty() ? "sin cambios" : String.join(", ", cambios);
     }
 
     private Rol buscar(Long id) {

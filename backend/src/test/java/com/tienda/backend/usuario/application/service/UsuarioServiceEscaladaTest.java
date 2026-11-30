@@ -47,7 +47,8 @@ class UsuarioServiceEscaladaTest {
         actual = mock(UsuarioActualPort.class);
         servicio = new UsuarioService(usuarios, roles, mock(PasswordHasherPort.class),
                 mock(PasswordGeneratorPort.class), mock(EnviadorCorreoPort.class),
-                mock(ApplicationEventPublisher.class), actual);
+                mock(ApplicationEventPublisher.class), actual,
+                mock(com.tienda.backend.shared.application.port.out.RegistroSeguridadPort.class));
 
         Usuario admin = mock(Usuario.class);
         Usuario supervisor = mock(Usuario.class);

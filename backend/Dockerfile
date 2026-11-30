@@ -13,7 +13,8 @@ RUN sh gradlew --no-daemon bootJar -x test
 # ---- ejecucion ----
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-RUN useradd --system --uid 10001 tienda
+RUN useradd --system --uid 10001 tienda \
+    && mkdir /app/logs && chown tienda /app/logs
 COPY --from=build /app/build/libs/*SNAPSHOT.jar app.jar
 USER tienda
 EXPOSE 8080

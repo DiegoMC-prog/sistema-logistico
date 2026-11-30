@@ -23,7 +23,10 @@ import com.tienda.backend.auth.domain.exception.CambioPasswordInvalidoException;
 import com.tienda.backend.auth.domain.exception.CredencialesInvalidasException;
 import com.tienda.backend.auth.domain.exception.RefreshTokenInvalidoException;
 import com.tienda.backend.auth.domain.model.PoliticaPassword;
+import com.tienda.backend.auth.domain.exception.CuentaBloqueadaException;
 import com.tienda.backend.auth.domain.model.Sesion;
+import com.tienda.backend.shared.application.model.TipoEventoSeguridad;
+import com.tienda.backend.shared.application.port.out.RegistroSeguridadPort;
 import com.tienda.backend.shared.domain.exception.AutenticacionException;
 import com.tienda.backend.shared.domain.exception.DemasiadasSolicitudesException;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,6 +53,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     private final LimitadorSolicitudesPort limitadorSolicitudesPort;
     private final int fallosPorIp;
     private final Duration ventanaFallosPorIp;
+    private final RegistroSeguridadPort registroSeguridad;
 
     public AuthService(UsuarioAutenticacionPort usuarioAutenticacionPort,
                        SesionRepositoryPort sesionRepositoryPort,
@@ -59,6 +63,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
                        NotificadorCambioPasswordPort notificadorCambioPasswordPort,
                        VerificarCredencialesUseCase verificarCredenciales,
                        LimitadorSolicitudesPort limitadorSolicitudesPort,
+                       RegistroSeguridadPort registroSeguridad,
                        @Value("${app.auth.login.fallos-por-ip:20}") int fallosPorIp,
                        @Value("${app.auth.login.ventana-minutos:15}") int ventanaMinutos) {
         this.usuarioAutenticacionPort = usuarioAutenticacionPort;
@@ -69,6 +74,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
         this.notificadorCambioPasswordPort = notificadorCambioPasswordPort;
         this.verificarCredenciales = verificarCredenciales;
         this.limitadorSolicitudesPort = limitadorSolicitudesPort;
+        this.registroSeguridad = registroSeguridad;
         this.fallosPorIp = fallosPorIp;
         this.ventanaFallosPorIp = Duration.ofMinutes(Math.max(ventanaMinutos, 1));
     }
@@ -82,6 +88,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     public ParTokens login(LoginComando comando) {
         String claveIp = "login-ip:" + (comando.ip() == null ? "desconocida" : comando.ip());
         if (fallosPorIp > 0 && limitadorSolicitudesPort.superado(claveIp, fallosPorIp, ventanaFallosPorIp)) {
+            registroSeguridad.registrar(TipoEventoSeguridad.LIMITE_IP_LOGIN, comando.username(), null);
             throw new DemasiadasSolicitudesException(
                     "Demasiados intentos fallidos desde esta conexión. Intente de nuevo en unos minutos.");
         }
@@ -89,6 +96,8 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
         try {
             usuarioId = verificarCredenciales.verificar(comando.username(), comando.password());
         } catch (AutenticacionException | DemasiadasSolicitudesException e) {
+            registroSeguridad.registrar(e instanceof CuentaBloqueadaException
+                    ? TipoEventoSeguridad.CUENTA_BLOQUEADA : TipoEventoSeguridad.LOGIN_FALLIDO, comando.username(), null);
             if (fallosPorIp > 0) {
                 limitadorSolicitudesPort.permitir(claveIp, fallosPorIp, ventanaFallosPorIp);
             }
@@ -106,6 +115,7 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
                 comando.ip(),
                 comando.userAgent());
         sesionRepositoryPort.save(sesion);
+        registroSeguridad.registrar(TipoEventoSeguridad.LOGIN_OK, datos.username(), null);
 
         return new ParTokens(tokenPort.emitirAcceso(datos), refreshToken,
                 tokenPort.segundosDeVidaAcceso(), datos.passwordTemporal());
@@ -156,8 +166,8 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
     @Override
     @Transactional
     public void cerrarTodas(Long usuarioId) {
-        sesionRepositoryPort.revocarTodasDeUsuario(usuarioId, LocalDateTime.now());
-        revocacionTokensPort.revocar(usuarioId);
+        revocarAcceso(usuarioId);
+        registroSeguridad.registrar(TipoEventoSeguridad.CIERRE_TODAS_SESIONES, null, null);
     }
 
     @Override
@@ -175,7 +185,8 @@ public class AuthService implements LoginUseCase, RefrescarSesionUseCase, Cerrar
         }
 
         usuarioAutenticacionPort.guardarPassword(usuarioId, passwordVerifierPort.encode(passwordNueva));
-        cerrarTodas(usuarioId);
+        revocarAcceso(usuarioId);
+        registroSeguridad.registrar(TipoEventoSeguridad.PASSWORD_CAMBIADA, null, null);
         usuarioAutenticacionPort.buscarContactoPorId(usuarioId)
                 .ifPresent(c -> notificadorCambioPasswordPort.avisarCambio(c, OrigenCambioPassword.CAMBIO_PROPIO));
     }

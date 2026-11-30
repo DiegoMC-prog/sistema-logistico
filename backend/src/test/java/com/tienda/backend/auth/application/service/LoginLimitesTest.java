@@ -53,7 +53,8 @@ class LoginLimitesTest {
     void limitaLosIntentosFallidosPorIpAunqueSeanCuentasDistintas() {
         AuthService auth = new AuthService(usuarios, mock(SesionRepositoryPort.class), mock(TokenPort.class),
                 mock(RevocacionTokensPort.class), mock(PasswordVerifierPort.class),
-                mock(NotificadorCambioPasswordPort.class), verificador, limitador, 3, 15);
+                mock(NotificadorCambioPasswordPort.class), verificador, limitador,
+                mock(com.tienda.backend.shared.application.port.out.RegistroSeguridadPort.class), 3, 15);
 
         for (int i = 0; i < 3; i++) {
             String usuario = "usuario" + i;
