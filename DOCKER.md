@@ -47,6 +47,19 @@ En `.env` agregue `SPRING_PROFILES_ACTIVE=seed` **antes del primer arranque** (b
 
 Una base creada con el perfil `seed` necesita seguir usándolo; sin él, Flyway falla con `Detected applied migration not resolved locally`.
 
+## Base de demostración (1000 productos, ventas hasta hoy)
+
+Base aparte, sin el perfil `seed`. Detalle en `backend/scripts/seed/README.md`.
+
+```bash
+docker compose exec db createdb -U postgres tienda_db_demo
+# .env: DB_NAME=tienda_db_demo y quitar SPRING_PROFILES_ACTIVE
+docker compose up -d                 # esperar backend healthy
+docker compose exec -T db psql -U postgres -d tienda_db_demo -v ON_ERROR_STOP=1 < backend/scripts/seed/seed_demo.sql
+docker compose exec -T db psql -U postgres -d tienda_db_demo < backend/scripts/seed/seed_demo_verificacion.sql
+docker compose restart backend       # genera alertas y sugerencias de reorden
+```
+
 ## Base de carga (10 000 ventas)
 
 1. En `.env`: `DB_NAME=tienda_db_carga` y `SPRING_PROFILES_ACTIVE=seed`.
