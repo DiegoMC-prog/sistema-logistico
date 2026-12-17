@@ -3,10 +3,12 @@ import { Component, computed, effect, inject, signal, untracked } from '@angular
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../core/api/api-error';
+import { PaginaLocal } from '../../../core/api/pagina-local';
 import { Badge, BadgeTone } from '../../../shared/ui/badge';
 import { Btn } from '../../../shared/ui/button';
 import { Card } from '../../../shared/ui/card';
 import { EmptyState } from '../../../shared/ui/empty-state';
+import { Paginator } from '../../../shared/ui/paginator';
 import { TableSkeleton } from '../../../shared/ui/table-skeleton';
 import { Caja } from '../../cajas/data/caja.model';
 import { CajasService } from '../../cajas/data/cajas.service';
@@ -43,7 +45,7 @@ const ESTADO_TONOS: Record<string, BadgeTone> = {
 
 @Component({
   selector: 'app-reportes-page',
-  imports: [RouterLink, Badge, Btn, Card, EmptyState, ProductoBuscador, TableSkeleton],
+  imports: [RouterLink, Badge, Btn, Card, EmptyState, Paginator, ProductoBuscador, TableSkeleton],
   template: `
     @if (!familia()) {
       <p class="alert-error" role="alert">Ese reporte no existe.</p>
@@ -154,7 +156,7 @@ const ESTADO_TONOS: Record<string, BadgeTone> = {
               @if (r.filas.length === 0) {
                 <app-empty-state title="Sin datos" message="No hay registros para estos filtros." />
               } @else {
-                <div class="max-h-[34rem] overflow-auto">
+                <div class="overflow-x-auto">
                   <table class="dt">
                     <thead>
                       <tr>
@@ -162,7 +164,7 @@ const ESTADO_TONOS: Record<string, BadgeTone> = {
                       </tr>
                     </thead>
                     <tbody>
-                      @for (fila of r.filas; track $index) {
+                      @for (fila of pagina.visibles(); track $index) {
                         <tr>
                           @for (c of columnas(); track c.key) {
                             <td class="whitespace-nowrap text-sm" [class]="(derecha(c) ? 'text-right ' : '') + clase(c, fila[c.key])">
@@ -178,6 +180,9 @@ const ESTADO_TONOS: Record<string, BadgeTone> = {
                     </tbody>
                   </table>
                 </div>
+                @if (pagina.necesaria()) {
+                  <app-paginator [page]="pagina.actual()" [size]="pagina.size()" [totalPages]="pagina.totalPages()" [totalElements]="pagina.total()" (pageChange)="pagina.irA($event)" (sizeChange)="pagina.cambiarTamano($event)" />
+                }
               }
             </app-card>
           } @else if (cargando()) {
@@ -219,6 +224,7 @@ export class ReportesPage {
   protected readonly exportando = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly pendiente = signal<string | null>(null);
+  protected readonly pagina = new PaginaLocal(computed(() => this.datos()?.filas));
   private peticion = 0;
 
   protected readonly columnas = computed(() => {
@@ -366,6 +372,7 @@ export class ReportesPage {
       next: (r) => {
         if (id !== this.peticion) return; // respuesta obsoleta
         this.datos.set(r);
+        this.pagina.irA(0); // un resultado nuevo empieza en su primera página
         this.cargando.set(false);
       },
       error: (e) => {

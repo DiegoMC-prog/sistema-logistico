@@ -2,9 +2,11 @@ import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { errorMessage } from '../../../core/api/api-error';
+import { PaginaLocal } from '../../../core/api/pagina-local';
 import { Btn } from '../../../shared/ui/button';
 import { Card } from '../../../shared/ui/card';
 import { EmptyState } from '../../../shared/ui/empty-state';
+import { Paginator } from '../../../shared/ui/paginator';
 import { StatCard } from '../../../shared/ui/stat-card';
 import { TableSkeleton } from '../../../shared/ui/table-skeleton';
 import { Deudor } from '../data/credito.model';
@@ -12,7 +14,7 @@ import { CreditosService } from '../data/creditos.service';
 
 @Component({
   selector: 'app-deudores-page',
-  imports: [DecimalPipe, Btn, Card, EmptyState, StatCard, TableSkeleton],
+  imports: [DecimalPipe, Btn, Card, EmptyState, Paginator, StatCard, TableSkeleton],
   template: `
     <div class="space-y-6">
       <div>
@@ -36,7 +38,7 @@ import { CreditosService } from '../data/creditos.service';
               <table class="dt">
                 <thead><tr><th>Cliente</th><th class="text-right">Ventas pendientes</th><th class="text-right">Deuda</th><th class="text-right">Límite</th><th class="text-right">Acciones</th></tr></thead>
                 <tbody>
-                  @for (d of lista; track d.clienteId) {
+                  @for (d of pagina.visibles(); track d.clienteId) {
                     <tr>
                       <td>
                         <p class="text-sm font-semibold text-ink">{{ d.clienteNombre }}</p>
@@ -51,6 +53,9 @@ import { CreditosService } from '../data/creditos.service';
                 </tbody>
               </table>
             </div>
+            @if (pagina.necesaria()) {
+              <app-paginator [page]="pagina.actual()" [size]="pagina.size()" [totalPages]="pagina.totalPages()" [totalElements]="pagina.total()" (pageChange)="pagina.irA($event)" (sizeChange)="pagina.cambiarTamano($event)" />
+            }
           }
         } @else if (!error()) {
           <app-table-skeleton />
@@ -65,6 +70,7 @@ export class DeudoresPage {
 
   protected readonly deudores = signal<Deudor[] | null>(null);
   protected readonly error = signal<string | null>(null);
+  protected readonly pagina = new PaginaLocal(this.deudores);
   protected readonly total = computed(() => (this.deudores() ?? []).reduce((s, d) => s + d.deudaTotal, 0));
 
   constructor() {

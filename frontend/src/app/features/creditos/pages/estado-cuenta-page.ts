@@ -1,14 +1,16 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { errorMessage } from '../../../core/api/api-error';
 import { DescargasService } from '../../../core/api/descargas.service';
+import { PaginaLocal } from '../../../core/api/pagina-local';
 import { Badge } from '../../../shared/ui/badge';
 import { Btn } from '../../../shared/ui/button';
 import { Card } from '../../../shared/ui/card';
 import { Field } from '../../../shared/ui/field';
 import { Modal } from '../../../shared/ui/modal';
+import { Paginator } from '../../../shared/ui/paginator';
 import { StatCard } from '../../../shared/ui/stat-card';
 import { nuevaClave } from '../../ventas/data/ventas.service';
 import { MetodoPago } from '../../metodos-pago/data/metodo-pago.model';
@@ -18,7 +20,7 @@ import { CreditosService } from '../data/creditos.service';
 
 @Component({
   selector: 'app-estado-cuenta-page',
-  imports: [DatePipe, DecimalPipe, ReactiveFormsModule, RouterLink, Badge, Btn, Card, Field, Modal, StatCard],
+  imports: [DatePipe, DecimalPipe, ReactiveFormsModule, RouterLink, Badge, Btn, Card, Field, Modal, Paginator, StatCard],
   template: `
     <div class="space-y-6">
       <a routerLink="/creditos" class="text-sm font-medium text-accent hover:underline print:hidden">← Volver a cuentas por cobrar</a>
@@ -56,7 +58,7 @@ import { CreditosService } from '../data/creditos.service';
               <table class="dt">
                 <thead><tr><th>Venta</th><th>Fecha</th><th class="text-right">Original</th><th class="text-right">Saldo</th><th>Estado</th></tr></thead>
                 <tbody>
-                  @for (c of e.cuentas; track c.id) {
+                  @for (c of paginaCuentas.visibles(); track c.id) {
                     <tr>
                       <td><a [routerLink]="['/ventas', c.ventaId]" class="font-mono text-sm text-accent hover:underline">{{ c.numeroVenta }}</a></td>
                       <td class="text-sm text-muted">{{ c.fecha | date: 'dd/MM/yyyy HH:mm' }}</td>
@@ -68,6 +70,9 @@ import { CreditosService } from '../data/creditos.service';
                 </tbody>
               </table>
             </div>
+            @if (paginaCuentas.necesaria()) {
+              <app-paginator [page]="paginaCuentas.actual()" [size]="paginaCuentas.size()" [totalPages]="paginaCuentas.totalPages()" [totalElements]="paginaCuentas.total()" (pageChange)="paginaCuentas.irA($event)" (sizeChange)="paginaCuentas.cambiarTamano($event)" />
+            }
           }
         </app-card>
 
@@ -80,7 +85,7 @@ import { CreditosService } from '../data/creditos.service';
               <table class="dt">
                 <thead><tr><th>Número</th><th>Fecha</th><th>Método</th><th class="text-right">Monto</th><th class="text-right">Comprobante</th></tr></thead>
                 <tbody>
-                  @for (a of e.abonos; track a.id) {
+                  @for (a of paginaAbonos.visibles(); track a.id) {
                     <tr>
                       <td class="font-mono text-sm">{{ a.numeroAbono }}</td>
                       <td class="text-sm text-muted">{{ a.fecha | date: 'dd/MM/yyyy HH:mm' }}</td>
@@ -92,6 +97,9 @@ import { CreditosService } from '../data/creditos.service';
                 </tbody>
               </table>
             </div>
+            @if (paginaAbonos.necesaria()) {
+              <app-paginator [page]="paginaAbonos.actual()" [size]="paginaAbonos.size()" [totalPages]="paginaAbonos.totalPages()" [totalElements]="paginaAbonos.total()" (pageChange)="paginaAbonos.irA($event)" (sizeChange)="paginaAbonos.cambiarTamano($event)" />
+            }
           }
         </app-card>
       } @else if (!error()) {
@@ -163,6 +171,8 @@ export class EstadoCuentaPage {
   private readonly id = Number(inject(ActivatedRoute).snapshot.paramMap.get('id'));
 
   protected readonly estado = signal<EstadoCuentaCliente | null>(null);
+  protected readonly paginaCuentas = new PaginaLocal(computed(() => this.estado()?.cuentas));
+  protected readonly paginaAbonos = new PaginaLocal(computed(() => this.estado()?.abonos));
   protected readonly metodos = signal<MetodoPago[]>([]);
   protected readonly error = signal<string | null>(null);
   protected readonly modalError = signal<string | null>(null);
